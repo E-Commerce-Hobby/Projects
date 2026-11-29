@@ -1,3 +1,5 @@
+from datetime import datetime, timedelta, timezone
+
 from app.core.errors import ReglaNegocioError
 from app.domain.reserva_schema import ReservaCreacion
 from app.repositories import reserva_repository
@@ -54,4 +56,34 @@ def consultar_stock_disponible(id_producto: str) -> dict:
         "id_producto": id_producto,
         "disponible": stock["disponible"],
         "reservado": stock["reservado"],
+    }
+
+
+def ejecutar_liberacion_vencidas(minutos_adelanto: int = 0) -> dict:
+    """
+    CA3: Libera las reservas activas cuya fecha de expiración ya se cumplió
+    y devuelve las unidades de 'reservado' a 'disponible'.
+    """
+    if minutos_adelanto < 0:
+        raise ReglaNegocioError(
+            message="El parámetro 'minutos_adelanto' debe ser un entero mayor o igual a 0.",
+            status_code=400,
+            data=["minutos_adelanto"],
+        )
+
+    referencia = datetime.now(timezone.utc) + timedelta(minutes=minutos_adelanto)
+    liberadas = reserva_repository.liberar_reservas_vencidas(ahora=referencia)
+
+    return {
+        "total_liberadas": len(liberadas),
+        "reservas_liberadas": [
+            {
+                "id": r["id"],
+                "id_producto": r["id_producto"],
+                "cantidad": r["cantidad"],
+                "fecha_expiracion": r["fecha_expiracion"].isoformat(),
+                "estado": r["estado"],
+            }
+            for r in liberadas
+        ],
     }

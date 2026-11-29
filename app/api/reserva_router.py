@@ -1,8 +1,9 @@
-from fastapi import APIRouter, status
-from app.domain.reserva_schema import ReservaCreacion
+from fastapi import APIRouter, Body, status
+from app.domain.reserva_schema import LiberacionReservasEntrada, ReservaCreacion
 from app.services.reserva_service import (
-    solicitar_reserva_temporal,
     consultar_stock_disponible,
+    ejecutar_liberacion_vencidas,
+    solicitar_reserva_temporal,
 )
 
 router = APIRouter(prefix="/api/v1/reservas", tags=["Reservas"])
@@ -101,4 +102,68 @@ def obtener_inventario_producto(id_producto: str):
         "success": True,
         "message": "Inventario consultado exitosamente.",
         "data": stock,
+    }
+
+
+@router.post(
+    "/liberar-vencidas",
+    status_code=status.HTTP_200_OK,
+    summary="Liberar reservas temporales vencidas (HU-004: CA3)",
+    description=(
+        "Devuelve a 'disponible' las unidades de todas las reservas activas que hayan "
+        "alcanzado su fecha de expiración (15 minutos). Además el sistema ejecuta esta "
+        "liberación automáticamente cada 30 segundos en segundo plano. "
+        "El campo opcional 'minutos_adelanto' (0 por defecto) permite verificar CA3 sin esperar 15 minutos."
+    ),
+    responses={
+        200: {
+            "description": "Liberación ejecutada exitosamente (CA3)",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "success": True,
+                        "message": "Se liberaron 1 reservas vencidas y sus unidades volvieron a disponible.",
+                        "data": {
+                            "total_liberadas": 1,
+                            "reservas_liberadas": [
+                                {
+                                    "id": 1,
+                                    "id_producto": "PROD-001",
+                                    "cantidad": 2,
+                                    "fecha_expiracion": "2026-11-29T00:15:00+00:00",
+                                    "estado": "expirada",
+                                }
+                            ],
+                        },
+                    }
+                }
+            },
+        },
+        400: {
+            "description": "Parámetro minutos_adelanto inválido",
+            "content": {
+                "application/json": {
+                    "example": {
+                        "success": False,
+                        "message": "Valor inválido en el campo 'minutos_adelanto'.",
+                        "data": None,
+                    }
+                }
+            },
+        },
+    },
+)
+def liberar_reservas_vencidas_endpoint(
+    datos: LiberacionReservasEntrada = Body(default_factory=LiberacionReservasEntrada),
+):
+    resultado = ejecutar_liberacion_vencidas(minutos_adelanto=datos.minutos_adelanto)
+    total = resultado["total_liberadas"]
+    if total == 0:
+        mensaje = "No hay reservas vencidas pendientes por liberar."
+    else:
+        mensaje = f"Se liberaron {total} reservas vencidas y sus unidades volvieron a disponible."
+    return {
+        "success": True,
+        "message": mensaje,
+        "data": resultado,
     }
