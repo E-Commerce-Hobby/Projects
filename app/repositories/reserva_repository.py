@@ -1,7 +1,13 @@
 from datetime import datetime, timedelta, timezone
+import threading
+import time
 
-# Duración configurable de la reserva (en minutos)
+# Duración configurable de la reserva (en minutos) — CA1: 15 minutos
 DURACION_RESERVA_MINUTOS = 15
+# Intervalo del verificador automático — CA3: máximo 1 minuto después de la expiración
+INTERVALO_LIBERACION_SEGUNDOS = 30
+
+bloqueo_reservas = threading.Lock()
 
 # Inventario base en memoria para pruebas funcionales y de integración
 inventario_db: dict[str, dict[str, int]] = {
@@ -52,16 +58,28 @@ def liberar_reservas_vencidas(ahora: datetime | None = None) -> list[dict]:
     momento_actual = ahora or datetime.now(timezone.utc)
     liberadas: list[dict] = []
 
-    for reserva in reservas_db.values():
-        if (
-            reserva["estado"] == "activa"
-            and reserva["fecha_expiracion"] <= momento_actual
-        ):
-            stock = inventario_db.get(reserva["id_producto"])
-            if stock:
-                stock["reservado"] = max(0, stock["reservado"] - reserva["cantidad"])
-                stock["disponible"] += reserva["cantidad"]
-            reserva["estado"] = "expirada"
-            liberadas.append(reserva)
+    with bloqueo_reservas:
+        for reserva in reservas_db.values():
+            if (
+                reserva["estado"] == "activa"
+                and reserva["fecha_expiracion"] <= momento_actual
+            ):
+                stock = inventario_db.get(reserva["id_producto"])
+                if stock:
+                    stock["reservado"] = max(0, stock["reservado"] - reserva["cantidad"])
+                    stock["disponible"] += reserva["cantidad"]
+                reserva["estado"] = "expirada"
+                liberadas.append(reserva)
 
     return liberadas
+
+
+def _bucle_liberacion_automatica() -> None:
+    """Hilo demonio que libera reservas vencidas cada 30 segundos (CA3: <= 1 minuto)."""
+    while True:
+        time.sleep(INTERVALO_LIBERACION_SEGUNDOS)
+        liberar_reservas_vencidas()
+
+
+_hilo_liberador = threading.Thread(target=_bucle_liberacion_automatica, daemon=True)
+_hilo_liberador.start()
